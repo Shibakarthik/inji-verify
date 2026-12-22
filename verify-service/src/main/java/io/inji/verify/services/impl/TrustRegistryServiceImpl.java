@@ -49,6 +49,8 @@ public class TrustRegistryServiceImpl implements TrustRegistryService {
     /** failure == null means the issuer passed the registry lookup. */
     private record Decision(TrustRegistryCheckDto failure, String issuerName) {}
 
+    private record ApiDecision(boolean authorised, String reason) {}
+
 
     private final boolean enabled;
     private final String mode;                 // "file" (JSON file / URL) or "api" (trust registry REST API)
@@ -200,9 +202,17 @@ public class TrustRegistryServiceImpl implements TrustRegistryService {
             // Checking only whether one type is authorised would let a mixed-type credential
             // pass when another declared type is not permitted.
             for (String type : typesToCheck) {
-                if (!isAuthorisedViaApi(info.issuer(), type)) {
-                    return fail(untrusted(info.issuer(), null, ERR_TYPE_NOT_ALLOWED,
-                            "Issuer is not authorised for credential type: " + type));
+                ApiDecision apiDecision = checkAuthorisationViaApi(info.issuer(), type);
+                if (!apiDecision.authorised()) {
+                    String code = switch (apiDecision.reason()) {
+                        case "ISSUER_NOT_FOUND" -> ERR_ISSUER_NOT_TRUSTED;
+                        case "ISSUER_INACTIVE" -> ERR_ISSUER_INACTIVE;
+                        case "AUTHORIZATION_REVOKED" -> ERR_TYPE_NOT_ALLOWED;
+                        case "CREDENTIAL_TYPE_NOT_AUTHORIZED" -> ERR_TYPE_NOT_ALLOWED;
+                        default -> ERR_TYPE_NOT_ALLOWED;
+                    };
+                    return fail(untrusted(info.issuer(), null, code,
+                            "Trust Registry denied issuer/type authorisation: " + apiDecision.reason()));
                 }
             }
             return new Decision(null, null);
@@ -212,7 +222,7 @@ public class TrustRegistryServiceImpl implements TrustRegistryService {
         }
     }
 
-    private boolean isAuthorisedViaApi(String issuer, String credentialType) throws Exception {
+    private ApiDecision checkAuthorisationViaApi(String issuer, String credentialType) throws Exception {
         URI uri = URI.create(apiBaseUrl + "/v1/authorizations/check"
                 + "?issuerId=" + URLEncoder.encode(issuer, StandardCharsets.UTF_8)
                 + "&credentialType=" + URLEncoder.encode(credentialType, StandardCharsets.UTF_8));
@@ -240,7 +250,7 @@ public class TrustRegistryServiceImpl implements TrustRegistryService {
         String reason = reasonNode.isTextual() ? reasonNode.asText() : "UNKNOWN";
         log.info("Trust registry decision: issuer={}, credentialType={}, authorised={}, reason={}",
                 issuer, credentialType, authorised, reason);
-        return authorised;
+        return new ApiDecision(authorised, reason);
     }
 
     // ---------------------------------------------------------------- shared helpers
