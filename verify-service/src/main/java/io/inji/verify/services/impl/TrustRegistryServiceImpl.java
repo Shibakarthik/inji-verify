@@ -26,7 +26,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 @Slf4j
@@ -50,7 +49,8 @@ public class TrustRegistryServiceImpl implements TrustRegistryService {
     /** failure == null means the issuer passed the registry lookup. */
     private record Decision(TrustRegistryCheckDto failure, String issuerName) {}
 
-    private record CachedAuthorisation(boolean authorised, Instant loadedAt) {}
+    private record ApiDecision(boolean authorised, String reason) {}
+
 
     private final boolean enabled;
     private final String mode;                 // "file" (JSON file / URL) or "api" (trust registry REST API)
@@ -65,7 +65,6 @@ public class TrustRegistryServiceImpl implements TrustRegistryService {
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final AtomicReference<CachedRegistry> cache = new AtomicReference<>();
-    private final Map<String, CachedAuthorisation> apiCache = new ConcurrentHashMap<>();
 
     @Autowired
     public TrustRegistryServiceImpl(
@@ -199,26 +198,31 @@ public class TrustRegistryServiceImpl implements TrustRegistryService {
         }
 
         try {
+            // Every declared application credential type must be explicitly authorised.
+            // Checking only whether one type is authorised would let a mixed-type credential
+            // pass when another declared type is not permitted.
             for (String type : typesToCheck) {
-                if (isAuthorisedViaApi(info.issuer(), type)) {
-                    return new Decision(null, null);
+                ApiDecision apiDecision = checkAuthorisationViaApi(info.issuer(), type);
+                if (!apiDecision.authorised()) {
+                    String code = switch (apiDecision.reason()) {
+                        case "ISSUER_NOT_FOUND" -> ERR_ISSUER_NOT_TRUSTED;
+                        case "ISSUER_INACTIVE" -> ERR_ISSUER_INACTIVE;
+                        case "AUTHORIZATION_REVOKED" -> ERR_TYPE_NOT_ALLOWED;
+                        case "CREDENTIAL_TYPE_NOT_AUTHORIZED" -> ERR_TYPE_NOT_ALLOWED;
+                        default -> ERR_TYPE_NOT_ALLOWED;
+                    };
+                    return fail(untrusted(info.issuer(), null, code,
+                            "Trust Registry denied issuer/type authorisation: " + apiDecision.reason()));
                 }
             }
-            return fail(untrusted(info.issuer(), null, ERR_ISSUER_NOT_TRUSTED,
-                    "Issuer is not authorised for this credential type in the trust registry."));
+            return new Decision(null, null);
         } catch (Exception e) {
             log.error("Trust registry API call failed", e);
             return registryUnavailable(info);
         }
     }
 
-    private boolean isAuthorisedViaApi(String issuer, String credentialType) throws Exception {
-        String key = issuer + "|" + credentialType;
-        CachedAuthorisation cached = apiCache.get(key);
-        if (cached != null && Instant.now().isBefore(cached.loadedAt().plus(cacheTtl))) {
-            return cached.authorised();
-        }
-
+    private ApiDecision checkAuthorisationViaApi(String issuer, String credentialType) throws Exception {
         URI uri = URI.create(apiBaseUrl + "/v1/authorizations/check"
                 + "?issuerId=" + URLEncoder.encode(issuer, StandardCharsets.UTF_8)
                 + "&credentialType=" + URLEncoder.encode(credentialType, StandardCharsets.UTF_8));
@@ -242,10 +246,11 @@ public class TrustRegistryServiceImpl implements TrustRegistryService {
         }
 
         boolean authorised = node.asBoolean();
-        if (apiCache.size() > 1000) apiCache.clear();
-        apiCache.put(key, new CachedAuthorisation(authorised, Instant.now()));
-        log.debug("Trust registry API: issuer={}, type={}, authorised={}", issuer, credentialType, authorised);
-        return authorised;
+        JsonNode reasonNode = root.has("reason") ? root.get("reason") : root.path("data").path("reason");
+        String reason = reasonNode.isTextual() ? reasonNode.asText() : "UNKNOWN";
+        log.info("Trust registry decision: issuer={}, credentialType={}, authorised={}, reason={}",
+                issuer, credentialType, authorised, reason);
+        return new ApiDecision(authorised, reason);
     }
 
     // ---------------------------------------------------------------- shared helpers

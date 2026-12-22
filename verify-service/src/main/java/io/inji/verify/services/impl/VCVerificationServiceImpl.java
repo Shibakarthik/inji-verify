@@ -42,17 +42,25 @@ public class VCVerificationServiceImpl implements VCVerificationService {
     private final CredentialsVerifier credentialsVerifier;
     private final PixelPass pixelPass;
 
-    // Optional so the service still works (check skipped) when no trust registry bean is wired.
-    @Autowired(required = false)
-    private TrustRegistryService trustRegistryService;
+    private final TrustRegistryService trustRegistryService;
 
     private boolean isTrustCheckEnabled() {
         return trustRegistryService != null && trustRegistryService.isEnabled();
     }
 
-    public VCVerificationServiceImpl(CredentialsVerifier credentialsVerifier, PixelPass pixelPass) {
+    @Autowired
+    public VCVerificationServiceImpl(CredentialsVerifier credentialsVerifier, PixelPass pixelPass,
+                                     TrustRegistryService trustRegistryService) {
         this.credentialsVerifier = credentialsVerifier;
         this.pixelPass = pixelPass;
+        this.trustRegistryService = trustRegistryService;
+    }
+
+    // Retained for isolated unit tests that exercise verification without Spring wiring.
+    VCVerificationServiceImpl(CredentialsVerifier credentialsVerifier, PixelPass pixelPass) {
+        this.credentialsVerifier = credentialsVerifier;
+        this.pixelPass = pixelPass;
+        this.trustRegistryService = null;
     }
 
     @Override
