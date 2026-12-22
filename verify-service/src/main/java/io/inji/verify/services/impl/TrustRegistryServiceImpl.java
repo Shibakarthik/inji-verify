@@ -26,7 +26,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 @Slf4j
@@ -50,7 +49,6 @@ public class TrustRegistryServiceImpl implements TrustRegistryService {
     /** failure == null means the issuer passed the registry lookup. */
     private record Decision(TrustRegistryCheckDto failure, String issuerName) {}
 
-    private record CachedAuthorisation(boolean authorised, Instant loadedAt) {}
 
     private final boolean enabled;
     private final String mode;                 // "file" (JSON file / URL) or "api" (trust registry REST API)
@@ -65,7 +63,6 @@ public class TrustRegistryServiceImpl implements TrustRegistryService {
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final AtomicReference<CachedRegistry> cache = new AtomicReference<>();
-    private final Map<String, CachedAuthorisation> apiCache = new ConcurrentHashMap<>();
 
     @Autowired
     public TrustRegistryServiceImpl(
@@ -216,12 +213,6 @@ public class TrustRegistryServiceImpl implements TrustRegistryService {
     }
 
     private boolean isAuthorisedViaApi(String issuer, String credentialType) throws Exception {
-        String key = issuer + "|" + credentialType;
-        CachedAuthorisation cached = apiCache.get(key);
-        if (cached != null && Instant.now().isBefore(cached.loadedAt().plus(cacheTtl))) {
-            return cached.authorised();
-        }
-
         URI uri = URI.create(apiBaseUrl + "/v1/authorizations/check"
                 + "?issuerId=" + URLEncoder.encode(issuer, StandardCharsets.UTF_8)
                 + "&credentialType=" + URLEncoder.encode(credentialType, StandardCharsets.UTF_8));
@@ -245,8 +236,6 @@ public class TrustRegistryServiceImpl implements TrustRegistryService {
         }
 
         boolean authorised = node.asBoolean();
-        if (apiCache.size() > 1000) apiCache.clear();
-        apiCache.put(key, new CachedAuthorisation(authorised, Instant.now()));
         log.debug("Trust registry API: issuer={}, type={}, authorised={}", issuer, credentialType, authorised);
         return authorised;
     }
