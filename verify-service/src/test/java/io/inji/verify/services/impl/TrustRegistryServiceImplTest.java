@@ -113,6 +113,33 @@ class TrustRegistryServiceImplTest {
     }
 
     @Test
+    void apiModeRequiresEveryCredentialTypeToBeAuthorised() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        java.util.concurrent.atomic.AtomicInteger requests = new java.util.concurrent.atomic.AtomicInteger();
+        server.createContext("/v1/authorizations/check", exchange -> {
+            requests.incrementAndGet();
+            String query = exchange.getRequestURI().getRawQuery();
+            boolean authorised = query != null && query.contains("credentialType=AgriculturalProducerCredential");
+            byte[] bytes = ("{\\"authorised\\":" + authorised + "}").getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        try {
+            TrustRegistryCheckDto r = apiService(server, false)
+                    .check("{\\"issuer\\":\\"" + ISSUER + "\\","
+                            + "\\"type\\":[\\"VerifiableCredential\\",\\"AgriculturalProducerCredential\\",\\"DrivingLicense\\"],"
+                            + "\\"proof\\":{\\"verificationMethod\\":\\"" + ISSUER + "#key-1\\"}}",
+                            CredentialFormat.LDP_VC);
+            assertFalse(r.isTrusted());
+            assertEquals("CREDENTIAL_TYPE_NOT_ALLOWED", r.getError().getErrorCode());
+            assertEquals(2, requests.get());
+        } finally { server.stop(0); }
+    }
+
+    @Test
     void apiModeTreatsServerErrorAsUnavailableNotAsDecision() throws Exception {
         HttpServer server = startRegistryApi(500, "{\"message\":\"boom\"}");
         try {
