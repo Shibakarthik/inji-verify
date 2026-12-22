@@ -236,7 +236,10 @@ public class TrustRegistryServiceImpl implements TrustRegistryService {
         }
 
         boolean authorised = node.asBoolean();
-        log.debug("Trust registry API: issuer={}, type={}, authorised={}", issuer, credentialType, authorised);
+        JsonNode reasonNode = root.has("reason") ? root.get("reason") : root.path("data").path("reason");
+        String reason = reasonNode.isTextual() ? reasonNode.asText() : "UNKNOWN";
+        log.info("Trust registry decision: issuer={}, credentialType={}, authorised={}, reason={}",
+                issuer, credentialType, authorised, reason);
         return authorised;
     }
 
