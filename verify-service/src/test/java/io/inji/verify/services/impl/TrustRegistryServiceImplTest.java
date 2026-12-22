@@ -120,7 +120,7 @@ class TrustRegistryServiceImplTest {
             requests.incrementAndGet();
             String query = exchange.getRequestURI().getRawQuery();
             boolean authorised = query != null && query.contains("credentialType=AgriculturalProducerCredential");
-            byte[] bytes = ("{\\"authorised\\":" + authorised + "}").getBytes(StandardCharsets.UTF_8);
+            byte[] bytes = ("{\"authorised\":" + authorised + "}").getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, bytes.length);
             exchange.getResponseBody().write(bytes);
@@ -128,11 +128,10 @@ class TrustRegistryServiceImplTest {
         });
         server.start();
         try {
-            TrustRegistryCheckDto r = apiService(server, false)
-                    .check("{\\"issuer\\":\\"" + ISSUER + "\\","
-                            + "\\"type\\":[\\"VerifiableCredential\\",\\"AgriculturalProducerCredential\\",\\"DrivingLicense\\"],"
-                            + "\\"proof\\":{\\"verificationMethod\\":\\"" + ISSUER + "#key-1\\"}}",
-                            CredentialFormat.LDP_VC);
+            String credential = "{\"issuer\":\"" + ISSUER + "\","
+                    + "\"type\":[\"VerifiableCredential\",\"AgriculturalProducerCredential\",\"DrivingLicense\"],"
+                    + "\"proof\":{\"verificationMethod\":\"" + ISSUER + "#key-1\"}}";
+            TrustRegistryCheckDto r = apiService(server, false).check(credential, CredentialFormat.LDP_VC);
             assertFalse(r.isTrusted());
             assertEquals("CREDENTIAL_TYPE_NOT_ALLOWED", r.getError().getErrorCode());
             assertEquals(2, requests.get());
