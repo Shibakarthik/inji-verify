@@ -199,13 +199,16 @@ public class TrustRegistryServiceImpl implements TrustRegistryService {
         }
 
         try {
+            // Every declared application credential type must be explicitly authorised.
+            // Checking only whether one type is authorised would let a mixed-type credential
+            // pass when another declared type is not permitted.
             for (String type : typesToCheck) {
-                if (isAuthorisedViaApi(info.issuer(), type)) {
-                    return new Decision(null, null);
+                if (!isAuthorisedViaApi(info.issuer(), type)) {
+                    return fail(untrusted(info.issuer(), null, ERR_TYPE_NOT_ALLOWED,
+                            "Issuer is not authorised for credential type: " + type));
                 }
             }
-            return fail(untrusted(info.issuer(), null, ERR_ISSUER_NOT_TRUSTED,
-                    "Issuer is not authorised for this credential type in the trust registry."));
+            return new Decision(null, null);
         } catch (Exception e) {
             log.error("Trust registry API call failed", e);
             return registryUnavailable(info);
